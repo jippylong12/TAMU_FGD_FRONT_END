@@ -56,13 +56,24 @@ class ResultsGenerator
         if ($sortBy == 1)
             usort($resultsArray, "sortResultsByGPA");
 
+        function removeFirstIndex($array) {
+            return array_slice($array, 1);
+        }
+
+        $results = array_map('removeFirstIndex', $resultsArray);
+
+
 
         return [
             'success' => true,
             'headers' => $csv[0],
-            'results' => $resultsArray,
+            'results' => $results,
         ];
     }
+
+
+
+
 
     private function hasErrors($course, $courseNumber ) {
         if (strlen($course) != 4) {
