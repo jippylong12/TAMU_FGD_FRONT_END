@@ -5,25 +5,93 @@ class ResultsGenerator
     function generate()
     {
         $postData = json_decode(file_get_contents("php://input"), true);
-        $course = strtoupper(trim($postData['course']));
-        $courseNumber = trim($postData['course_number']);
-        $sortBy = $postData['sort_by'];
+        if (!is_array($postData)) {
+            $this->sendResponse([
+                'success' => false,
+                'error_code' => 'INVALID_REQUEST',
+                'message' => 'Request body must be valid JSON.',
+            ], 400);
+        }
+
+        $course = strtoupper(trim((string)$postData['course']));
+        $courseNumber = trim((string)$postData['course_number']);
+        $sortBy = isset($postData['sort_by']) ? (string)$postData['sort_by'] : '';
+
+        $validationErrors = $this->getValidationErrors($course, $courseNumber, $sortBy);
+        if (count($validationErrors) > 0) {
+            $this->sendResponse([
+                'success' => false,
+                'error_code' => 'INVALID_REQUEST',
+                'message' => 'Request contains validation errors.',
+                'errors' => $validationErrors,
+            ], 400);
+        }
 
         $fullCourse = $course . '-' . $courseNumber;
-        $errorBool = $this->hasErrors($course, $courseNumber);
-
-        if (!$errorBool) {
-            $data = $this->readDBData($fullCourse, $sortBy);
-            header("Content-Type: application/json");
-            echo json_encode($data);
-            exit();
-        } else {
-            header("Content-Type: application/json");
-            echo json_encode([
-                'success' => false,
-            ]);
-            exit();
+        $data = $this->readDBData($fullCourse, $sortBy);
+        if ($data['success']) {
+            $this->sendResponse($data, 200);
         }
+
+        $statusCode = $this->getResponseStatus($data);
+        $this->sendResponse($data, $statusCode);
+    }
+
+    private function getValidationErrors($course, $courseNumber, $sortBy)
+    {
+        $errors = [];
+
+        if (!preg_match('/^[A-Z]{4}$/', $course)) {
+            $errors[] = [
+                'field' => 'course',
+                'code' => 'INVALID_COURSE',
+                'message' => 'Department must be exactly 4 letters (A-Z).',
+            ];
+        }
+
+        $courseNumberValue = (int)$courseNumber;
+        if ($courseNumber === '' || !preg_match('/^\d+$/', $courseNumber) || $courseNumberValue < 100 || $courseNumberValue > 10000) {
+            $errors[] = [
+                'field' => 'course_number',
+                'code' => 'INVALID_COURSE_NUMBER',
+                'message' => 'Course number must be a number between 100 and 10000.',
+            ];
+        }
+
+        if ($sortBy !== '1' && $sortBy !== '2') {
+            $errors[] = [
+                'field' => 'sort_by',
+                'code' => 'INVALID_SORT_BY',
+                'message' => 'Sort option must be 1 (GPA) or 2 (Professor Last Name).',
+            ];
+        }
+
+        return $errors;
+    }
+
+    private function getResponseStatus($payload)
+    {
+        if (!isset($payload['error_code'])) {
+            return 500;
+        }
+
+        if ($payload['error_code'] === 'NO_RESULTS') {
+            return 404;
+        }
+
+        if ($payload['error_code'] === 'DB_FILE_NOT_FOUND' || $payload['error_code'] === 'DB_EMPTY') {
+            return 500;
+        }
+
+        return 500;
+    }
+
+    private function sendResponse($payload, $statusCode = 200)
+    {
+        http_response_code($statusCode);
+        header("Content-Type: application/json");
+        echo json_encode($payload);
+        exit();
     }
 
     private function readDBData($fullCourse, $sortBy) {
@@ -35,6 +103,8 @@ class ResultsGenerator
         if ($rawRows === false) {
             return [
                 'success' => false,
+                'error_code' => 'DB_FILE_NOT_FOUND',
+                'message' => 'MasterDB.csv is missing or unreadable.',
             ];
         }
 
@@ -42,6 +112,8 @@ class ResultsGenerator
         if (count($csv) == 0) {
             return [
                 'success' => false,
+                'error_code' => 'DB_EMPTY',
+                'message' => 'MasterDB.csv is empty.',
             ];
         }
 
@@ -64,6 +136,8 @@ class ResultsGenerator
         if (count($resultsArray) == 0) {
             return [
                 'success' => false,
+                'error_code' => 'NO_RESULTS',
+                'message' => 'No records found for this course.',
             ];
         }
 
@@ -197,13 +271,7 @@ class ResultsGenerator
 
 
     private function hasErrors($course, $courseNumber ) {
-        if (strlen($course) != 4) {
-            return True;
-        }
-        if ((floatval($courseNumber) < 100) or (floatval($courseNumber) > 10000) or ($courseNumber == '')) {
-            return True;
-        }
-        return False;
+        return count($this->getValidationErrors($course, $courseNumber, '1')) > 0;
     }
 
     //some of the value of the string are to a crazy decimal place and we need to round it.
