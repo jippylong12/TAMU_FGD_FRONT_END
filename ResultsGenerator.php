@@ -28,24 +28,38 @@ class ResultsGenerator
 
     private function readDBData($fullCourse, $sortBy) {
         // if we have something
-        //load the csv for the correct course
+        // load the csv for the correct course
         $resultsArray = [];
         $csvFileName = 'MasterDBs/MasterDB.csv';
-        $csv = array_map("str_getcsv", file($csvFileName));
-        for ($x = 0; $x < sizeof($csv); $x++) {
-            if ($fullCourse == $csv[$x][0]) {
-                $x++;
-                while (True) {
-                    $test = ($csv[$x + 1][0] != "") and ($csv[$x + 1][1] != "");
-                    if ($test)
-                        break;
-                    array_push($resultsArray, $csv[$x]);
-                    $x++;
-                }
-            }
+        $rawRows = @file($csvFileName);
+        if ($rawRows === false) {
+            return [
+                'success' => false,
+            ];
         }
+
+        $csv = array_map("str_getcsv", $rawRows);
+        if (count($csv) == 0) {
+            return [
+                'success' => false,
+            ];
+        }
+
+        $indexData = $this->loadCourseIndex($csvFileName);
+        $indexedResults = null;
+        if ($indexData !== null) {
+            $indexedResults = $this->readDBDataByIndex($csv, $fullCourse, $indexData);
+        }
+
+        if ($indexedResults === null) {
+            $resultsArray = $this->readDBDataByFullScan($csv, $fullCourse);
+        } else {
+            $resultsArray = $indexedResults;
+        }
+
         # remove course header
-        array_splice( $csv[0], 0, 1);
+        $headers = $csv[0];
+        array_splice($headers, 0, 1);
 
         if (count($resultsArray) == 0) {
             return [
@@ -58,19 +72,124 @@ class ResultsGenerator
         if ($sortBy == 2)
             usort($resultsArray, "sortResultsByLastName");
 
-        function removeFirstIndex($array) {
+        $removeFirstIndex = function($array) {
             return array_slice($array, 1);
-        }
+        };
 
-        $results = array_map('removeFirstIndex', $resultsArray);
-
-
+        $results = array_map($removeFirstIndex, $resultsArray);
 
         return [
             'success' => true,
-            'headers' => $csv[0],
+            'headers' => $headers,
             'results' => $results,
         ];
+    }
+
+    private function loadCourseIndex($csvFileName) {
+        $indexFileName = dirname($csvFileName) . '/MasterDB.index.json';
+        if (!file_exists($indexFileName)) {
+            return null;
+        }
+
+        $csvSize = @filesize($csvFileName);
+        $csvMtime = @filemtime($csvFileName);
+        if ($csvSize === false || $csvMtime === false) {
+            return null;
+        }
+
+        $rawIndex = @file_get_contents($indexFileName);
+        if ($rawIndex === false) {
+            return null;
+        }
+
+        $indexData = json_decode($rawIndex, true);
+        if (!is_array($indexData)) {
+            return null;
+        }
+        if (!isset($indexData['source']) || !is_array($indexData['source'])) {
+            return null;
+        }
+        if (!isset($indexData['courses']) || !is_array($indexData['courses'])) {
+            return null;
+        }
+        if (!isset($indexData['source']['size']) || !isset($indexData['source']['mtime'])) {
+            return null;
+        }
+        if ((int)$indexData['source']['size'] !== (int)$csvSize) {
+            return null;
+        }
+        if ((int)$indexData['source']['mtime'] !== (int)$csvMtime) {
+            return null;
+        }
+
+        return $indexData;
+    }
+
+    private function readDBDataByIndex($csv, $fullCourse, $indexData) {
+        if (!isset($indexData['courses'][$fullCourse])) {
+            return null;
+        }
+
+        $range = $indexData['courses'][$fullCourse];
+        if (!is_array($range)) {
+            return null;
+        }
+        if (!isset($range['start_line']) || !isset($range['end_line'])) {
+            return null;
+        }
+
+        $startLine = (int)$range['start_line'];
+        $endLine = (int)$range['end_line'];
+        $maxLine = count($csv);
+        if ($startLine < 1 || $endLine < $startLine || $endLine > $maxLine) {
+            return null;
+        }
+
+        $resultsArray = [];
+        for ($x = $startLine; $x <= $endLine; $x++) {
+            if (!isset($csv[$x]) || !is_array($csv[$x])) {
+                return null;
+            }
+            if (!isset($csv[$x][1]) || $csv[$x][1] === "") {
+                return null;
+            }
+            if (isset($csv[$x][0]) && $csv[$x][0] !== "") {
+                return null;
+            }
+            $resultsArray[] = $csv[$x];
+        }
+
+        return $resultsArray;
+    }
+
+    private function readDBDataByFullScan($csv, $fullCourse) {
+        $resultsArray = [];
+        $maxLine = count($csv);
+
+        for ($x = 0; $x < $maxLine; $x++) {
+            if (!isset($csv[$x][0])) {
+                continue;
+            }
+            if ($fullCourse != $csv[$x][0]) {
+                continue;
+            }
+
+            for ($nextLine = $x + 1; $nextLine < $maxLine; $nextLine++) {
+                if (!isset($csv[$nextLine][0]) || !isset($csv[$nextLine][1])) {
+                    break;
+                }
+                if (($csv[$nextLine][0] != "") && ($csv[$nextLine][1] != "")) {
+                    break;
+                }
+                if ($csv[$nextLine][1] === "") {
+                    break;
+                }
+                $resultsArray[] = $csv[$nextLine];
+            }
+            break;
+        }
+
+        return $resultsArray;
     }
 
 
@@ -153,4 +272,3 @@ function sortResultsByLastName($a,$b)
 
     return ($a[2] < $b[2]) ? -1 : 1;
 }
-
