@@ -55,6 +55,8 @@ class ResultsGenerator
 
         if ($sortBy == 1)
             usort($resultsArray, "sortResultsByGPA");
+        if ($sortBy == 2)
+            usort($resultsArray, "sortResultsByLastName");
 
         function removeFirstIndex($array) {
             return array_slice($array, 1);
@@ -102,4 +104,53 @@ function sortResultsByGPA($a,$b)
     return strcmp($b[2],$a[2]);
 }
 
+function normalizeProfessor($name)
+{
+    $name = trim((string)$name);
+    $name = preg_replace('/\*$/', '', $name);
+    $name = preg_replace('/\s+/', ' ', $name);
+    return trim($name);
+}
+
+function getLastName($name)
+{
+    $name = normalizeProfessor($name);
+    if ($name === '') {
+        return '';
+    }
+
+    $parts = explode(' ', $name);
+    $lastToken = $parts[count($parts) - 1];
+
+    if (strlen($lastToken) == 1) {
+        array_pop($parts);
+        return implode(' ', $parts);
+    }
+
+    return $name;
+}
+
+function sortResultsByLastName($a,$b)
+{
+    $aLastName = getLastName($a[1]);
+    $bLastName = getLastName($b[1]);
+
+    $result = strcasecmp($aLastName, $bLastName);
+    if ($result != 0) {
+        return $result;
+    }
+
+    $aFullName = normalizeProfessor($a[1]);
+    $bFullName = normalizeProfessor($b[1]);
+    $result = strcasecmp($aFullName, $bFullName);
+    if ($result != 0) {
+        return $result;
+    }
+
+    if ($a[2] == $b[2]) {
+        return strcasecmp(serialize($a), serialize($b));
+    }
+
+    return ($a[2] < $b[2]) ? -1 : 1;
+}
 
